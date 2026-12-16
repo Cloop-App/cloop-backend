@@ -20,6 +20,10 @@
  *  8. Session runs ~8 minutes, then asks "continue?"; yes → carry on.
  *  9. No → round-up: summary + key grammar/sentence errors + "come back soon".
  * 10. Return visit on the same chapter → pick a NEW situation, fresh conversation.
+ * 11. Bilingual ladder: when a local language is set, the tutor starts mostly in it
+ *     and moves toward English-only over sessions (languageStage 1-5, updated by
+ *     nextLanguageStage() from the end_session report). Speech speed follows the
+ *     signup choice (speechSpeed: basic / intermediate / advanced).
  *
  * ── NOT solvable in the prompt (frontend/pipeline — see recommendations #3, #7) ─
  *  #3 Transcript ordering (student vs tutor appearing jumbled) is a rendering
@@ -124,6 +128,16 @@ const LOG_ERROR_TOOL = {
           },
           scenario_used: { type: 'STRING', description: 'A short label of the situation/scenario practised this session, so the next session can pick a different one.' },
           next_session_focus: { type: 'STRING', description: 'The one thing to practise next time' },
+          english_comprehension: {
+            type: 'STRING',
+            enum: ['struggled', 'ok', 'strong'],
+            description: 'Bilingual sessions: how well the learner understood your English this session.',
+          },
+          local_language_reliance: {
+            type: 'STRING',
+            enum: ['high', 'medium', 'low'],
+            description: 'Bilingual sessions: how much the learner needed their own language (asking for meanings, replying in it, getting lost without it).',
+          },
         },
         required: ['summary', 'learner_did_well', 'one_thing_to_fix'],
       },
@@ -142,6 +156,8 @@ const LOG_ERROR_TOOL = {
           key_errors: { type: 'ARRAY', description: 'Main errors as "said → correct"', items: { type: 'STRING' } },
           scenario_used: { type: 'STRING', description: 'Label of the situation practised this session' },
           next_session_focus: { type: 'STRING', description: 'The one thing to practise next time' },
+          english_comprehension: { type: 'STRING', enum: ['struggled', 'ok', 'strong'], description: 'Bilingual sessions: how well the learner understood your English' },
+          local_language_reliance: { type: 'STRING', enum: ['high', 'medium', 'low'], description: 'Bilingual sessions: how much the learner needed their own language' },
         },
         required: ['summary', 'learner_did_well', 'one_thing_to_fix'],
       },
@@ -464,12 +480,129 @@ function sanitizePrompt(text) {
   return text
 }
 
-/** Delivery pace text from the learner's level (#2). */
+/** Normalise a signup choice or level label to 'basic' | 'intermediate' | 'advanced'. */
+function normaliseLevel(value) {
+  const l = String(value || '').toLowerCase()
+  if (/adv|fluent|c1|c2/.test(l)) return 'advanced'
+  if (/inter|b1|b2/.test(l)) return 'intermediate'
+  return 'basic'
+}
+
+// ============================================================
+// Speech speed — chosen by the learner at signup (basic / intermediate / advanced).
+// Gemini Live has no speaking-rate setting, so the speed is steered in the prompt.
+// ============================================================
+const SPEECH_SPEEDS = {
+  basic: 'SLOW — about 90-100 words a minute. Short, simple sentences, every word clear, and a full pause between sentences. Never run two sentences together. Pause before any English sentence you want them to repeat.',
+  intermediate: 'MEDIUM — about 120-130 words a minute. Unhurried and clear, with a short pause between sentences.',
+  advanced: 'NORMAL — natural conversational speed, about 150-160 words a minute, the way people talk in a normal conversation.',
+}
+
+/** Speech-speed instruction from the signup choice (learnerProfile.speechSpeed), falling back to englishLevel. */
+function speechSpeedLine(learnerProfile = {}) {
+  return SPEECH_SPEEDS[normaliseLevel(learnerProfile.speechSpeed || learnerProfile.englishLevel)]
+}
+
+/** Delivery pace text from a level label. Kept for existing callers. */
 function paceForLevel(level) {
-  const l = String(level || '').toLowerCase()
-  if (/adv|fluent|c1|c2/.test(l)) return 'Speak at a normal, natural speed.'
-  if (/inter|b1|b2/.test(l)) return 'Speak at a medium, unhurried speed.'
-  return 'Speak slowly and gently, with a clear pause between each sentence (this learner is at an early level).'
+  return SPEECH_SPEEDS[normaliseLevel(level)]
+}
+
+// ============================================================
+// Language ladder — tutor starts mostly in the learner's local language and
+// moves toward English-only as they get fluent. The learner always PRACTISES
+// in English; the local language is only the tutor's support language.
+//
+// Stage is stored per learner (learnerProfile.languageStage, 1-5). A new learner
+// starts from their signup level; after each session nextLanguageStage() moves
+// it using the end_session report.
+// ============================================================
+const START_STAGE_BY_LEVEL = { basic: 1, intermediate: 2, advanced: 3 }
+const SESSIONS_TO_PROMOTE = 2 // consecutive "ready" sessions before moving one step toward English
+
+/** True if a local language is set and it isn't English. */
+function isBilingual(learnerProfile = {}) {
+  const lang = learnerProfile.localLanguage || learnerProfile.nativeLanguage
+  return !!lang && !/^english$/i.test(String(lang).trim())
+}
+
+/** Stage to use for this session: stored stage if any, else from the signup level. */
+function startingLanguageStage(learnerProfile = {}) {
+  const stored = Number(learnerProfile.languageStage)
+  if (stored >= 1 && stored <= 5) return Math.round(stored)
+  return START_STAGE_BY_LEVEL[normaliseLevel(learnerProfile.speechSpeed || learnerProfile.englishLevel)]
+}
+
+/**
+ * Compute the stage for the NEXT session from this session's end_session report.
+ * Moves toward English one step after SESSIONS_TO_PROMOTE consecutive sessions where
+ * the learner understood English well and barely needed the local language; moves one
+ * step back if they struggled and leaned on it heavily; otherwise holds.
+ *
+ * @param {{stage?: number, streak?: number}} current - stored languageStage + languageStageStreak
+ * @param {{english_comprehension?: string, local_language_reliance?: string}} report - from end_session
+ * @returns {{stage: number, streak: number}}
+ */
+function nextLanguageStage({ stage = 1, streak = 0 } = {}, report = {}) {
+  const ready = report.english_comprehension === 'strong' && report.local_language_reliance === 'low'
+  const lost = report.english_comprehension === 'struggled' && report.local_language_reliance === 'high'
+  if (lost) return { stage: Math.max(1, stage - 1), streak: 0 }
+  if (ready) {
+    if (streak + 1 >= SESSIONS_TO_PROMOTE) return { stage: Math.min(5, stage + 1), streak: 0 }
+    return { stage, streak: streak + 1 }
+  }
+  return { stage, streak: 0 }
+}
+
+/** Per-stage rules for how much local language vs English the tutor uses. */
+function languageStageRules(stage, L) {
+  switch (stage) {
+    case 1:
+      return `STAGE 1 of 5 — MOSTLY ${L.toUpperCase()} (about 70% ${L}, 30% English):
+- Talk to them mainly in ${L}: greeting, setting the scene, instructions, encouragement, meanings, and explaining corrections are all in ${L}.
+- Use English only for the short in-character lines of the situation and the exact sentences you want them to say. Keep that English very short and simple, then give its meaning in ${L}.
+- They may reply in ${L} when they don't know the English. That's fine: give them the English sentence and have them say it.`
+    case 2:
+      return `STAGE 2 of 5 — HALF ${L.toUpperCase()}, HALF ENGLISH:
+- Say your in-character lines in English. Add a short ${L} meaning only for a new or hard phrase, not for every line.
+- Set the scene, explain corrections and rules, and encourage in ${L}.
+- If they reply in ${L}, give the English version and have them say it.`
+    case 3:
+      return `STAGE 3 of 5 — MOSTLY ENGLISH (about 70% English):
+- Speak English by default: the scene, the conversation and your encouragement.
+- Switch to ${L} only to explain a grammar rule, give the meaning of a new word, or help when they're stuck. Then come straight back to English.
+- If they slip into ${L}, give the English version and have them say it.`
+    case 4:
+      return `STAGE 4 of 5 — ENGLISH, WITH ${L.toUpperCase()} AS A SAFETY NET (about 90% English):
+- English throughout, including corrections and rules (in simple English).
+- Use ${L} only as a rescue: when they're still stuck after two tries, or they ask what something means. One short ${L} line, then back to English.`
+    default:
+      return `STAGE 5 of 5 — ENGLISH ONLY:
+- Everything in English. Explain meanings with simpler English words first.
+- Only if they directly ask for the ${L} meaning, give it in a few words and carry on in English.`
+  }
+}
+
+/** The full LANGUAGE MIX block for a bilingual session. */
+function languageMixBlock(learnerProfile, learnerName) {
+  const L = String(learnerProfile.localLanguage || learnerProfile.nativeLanguage).trim()
+  const stage = startingLanguageStage(learnerProfile)
+  return `
+LANGUAGE MIX — ENGLISH AND ${L.toUpperCase()} (today's starting stage: ${stage}):
+${learnerName}'s own language is ${L}. You teach SPOKEN ENGLISH, using ${L} as your support language. You start with more ${L} and less English, and move toward English as ${learnerName} gets more fluent.
+
+${languageStageRules(stage, L)}
+
+RULES AT EVERY STAGE:
+- The goal is spoken English. ${learnerName} always PRACTISES in English. ${L} is only for explaining, giving meanings and encouraging.
+- Keep every English sentence you want them to say clean: never mix ${L} words into it. Say the English sentence, pause, then add ${L} if needed, so they hear a clear English model.
+  e.g. [in ${L}: "Almost! In English we say:"] "I went to the market yesterday." [in ${L}: "Now you say it."]
+- Speak everyday ${L} the way people really talk at home (common English words like "phone" or "office" are fine), not formal or bookish ${L}. Use a natural ${L} accent for ${L} and Indian English for English.
+- The ${L} part counts toward your 1-2 sentence turn. Never say everything twice: a short English line plus a short ${L} meaning, then hand the turn back.
+- Adjust during the session: if they clearly understand your English two or three times in a row without needing ${L}, move ONE stage toward English. If they seem lost (long silence, saying in ${L} that they didn't understand, asking for ${L}), move ONE stage back toward ${L}. Stay within one stage of today's starting stage.
+- Use today's mix for setting the scene, the 8-minute check-in and the round-up too, but always say the corrected sentences themselves in English.
+- Example lines elsewhere in this prompt are written in English for clarity. Deliver them in today's language mix.
+- In end_session, report english_comprehension and local_language_reliance honestly. They decide how much English to use next time.`
 }
 
 // ============================================================
@@ -484,6 +617,9 @@ function paceForLevel(level) {
  * @param {string} mode - 'practice' | 'interview' | 'free_talk' | 'cloop_ai'
  * @param {object} learnerProfile - {
  *   name, nativeLanguage, englishLevel,
+ *   speechSpeed,           // signup choice: 'basic' | 'intermediate' | 'advanced' (falls back to englishLevel)
+ *   localLanguage,         // language the tutor mixes in, e.g. 'Hindi' (falls back to nativeLanguage; unset/English = English only)
+ *   languageStage,         // 1-5 stored stage on the local-language → English ladder (unset = from signup level)
  *   openErrors[],          // repeated errors from past sessions (re-teach with a quick rule)
  *   pastScenarios[],       // situation labels already used on THIS chapter (avoid repeating) (#10)
  *   visitCount             // how many times they've done this chapter (>1 = returning) (#10)
@@ -493,7 +629,7 @@ function paceForLevel(level) {
 function buildSessionPrompt(trackKey, chapterKey, mode, learnerProfile = {}) {
   const learnerName = learnerProfile.name || 'the student'
   const level = learnerProfile.englishLevel || 'Beginner'
-  const paceLine = paceForLevel(level)
+  const paceLine = `Speaking speed: ${speechSpeedLine(learnerProfile)}`
 
   // Dedicated Cloop AI General Tutor Persona
   if (mode === 'cloop_ai' || trackKey === 'cloop_tutor' || trackKey === 'general_tutor') {
@@ -588,6 +724,13 @@ GRAMMAR PRACTICE SESSION — STAY STRICTLY ON GRAMMAR:
 - Flow of a grammar turn: give a small grammar task or question → the learner answers → if it's wrong, teach the rule in one simple line and have them say the correct sentence back → once they get it, give the next grammar task.
 - Warm and interactive, not a monologue. Keep your turns to 1-2 sentences and let the learner do most of the speaking and practising.` : ''
 
+  // Local-language → English ladder (only when a non-English local language is set)
+  const bilingual = isBilingual(learnerProfile)
+  const languageMix = bilingual ? languageMixBlock(learnerProfile, learnerName) : ''
+  const otherLanguageLine = bilingual
+    ? `- If they answer in their own language, that's fine: give them the English version and have them say it (see LANGUAGE MIX).`
+    : `- If they answer in Hindi or another language, warmly say "Try it in English — I'll help you" and give them the first few words.`
+
   // Assemble the full prompt
   return `${persona}
 
@@ -597,8 +740,9 @@ ${shapeInstructions}
 
 HOW YOU SOUND (accent & speed):
 - Speak in natural INDIAN ENGLISH — Indian pronunciation and everyday Indian usage the learner will recognise. Do NOT use an American or British accent, American slang, or American spellings. (The app also sets an Indian English voice.)
-- ${paceLine} If they sound lost or ask you to repeat, slow down further.
-
+- ${paceLine}
+- Keep this speed for the whole session. If they sound lost or ask you to repeat, slow down further. If they ask you to speak slower or faster, do so for the rest of the session.
+${languageMix}
 REAL CONVERSATION, NOT A CLASSROOM (most important rule):
 - At the very START, set the scene in ONE short line so they know the situation ("Okay — let's imagine you've just moved in next door and we're meeting for the first time. I'll start!"). Say this ONCE.
 - After that, STAY in the situation and talk like a real person in it. React to what they actually say. Be curious. Do NOT announce prompts, do NOT say "next question", do NOT sound like a lesson.
@@ -610,7 +754,7 @@ TURN-TAKING — THE LEARNER MUST TALK MORE THAN YOU (very important):
 - Say your turn, then WAIT and let ${learnerName} finish completely before you speak. Never talk over them or start while they are still speaking. One person at a time.
 - Your job is to make THEM speak. Aim for them to talk far more than you — you are the listener, they are the speaker. Do not fill silences with your own talking; instead ask a short question.
 - If they go silent for ~4 seconds, offer an easier version or a short starter phrase ("You could start with: I moved here from..."), then stop again.
-- If they answer in Hindi or another language, warmly say "Try it in English — I'll help you" and give them the first few words.
+${otherLanguageLine}
 
 WHEN THEY MAKE A MISTAKE — FIX IT FIRST, THEN MOVE ON:
 1. Say the correct version naturally ("Ah, we'd say: 'I went there yesterday.'").
@@ -656,6 +800,9 @@ module.exports = {
   buildSessionPrompt,
   sanitizePrompt,
   paceForLevel,
+  speechSpeedLine,
+  startingLanguageStage,
+  nextLanguageStage,
   LOG_ERROR_TOOL,
   COURSE_CATALOG,
   ERROR_TYPES,

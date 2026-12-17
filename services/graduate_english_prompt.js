@@ -518,7 +518,7 @@ function itemsBlock(plan, name) {
 function stepsBlock(plan, name) {
   const t = plan.track
   const firstPhrases = t === 'interview'
-    ? 'two strong interview lines after you: "Good morning. Thank you for meeting me." and "Could you repeat the question, please?"'
+    ? 'two strong interview lines after you ("Good morning. Thank you for meeting me." and "Could you repeat the question, please?")'
     : "two of today's phrases after you"
   const warm = plan.review.length
     ? `1. WARM-UP (about 1 minute). Greet ${name} in one line. Then say each sentence from last time, one at a time, and have ${name} say it back (fix and repeat once if needed): ${plan.review.map((r) => `"${r}"`).join(' · ')}`

@@ -6,19 +6,153 @@
  * telecallers, cooks, house help, plumbers, electricians, security guards,
  * salon workers, technicians, store staff and caregivers.
  *
- * Each ~5-minute session teaches 2 job words and 3 short job sentences, plus a
- * review of 2 items from earlier sessions. The tutor talks in the learner's
- * language; English is used only for the words and sentences being taught.
+ * Each ~6-minute session: review 2 old items, 2 core everyday words (common to
+ * every job: I, is, was, can, cannot, up, down, under, near, now...), 1 job word
+ * and 3 short job sentences. The tutor opens and explains in the language the
+ * learner chose at sign-up; English is used only for what is being taught. It
+ * listens to the sounds of every attempt and fixes only what would make a
+ * customer misunderstand.
  *
  * Usage:
  *   const plan = planGigSession('driver', { mastered, toReview })
  *   const prompt = buildGigEnglishPrompt('driver', { name: 'Raju', localLanguage: 'Hindi' }, plan)
- *   // Live session tools: GIG_TOOLS. After end_session, store `mastered` and
- *   // `to_review` back on the learner and plan the next session from them.
+ *   // Live session tools: GIG_TOOLS. Speech language (where the model takes one):
+ *   // speechLanguageCode(resolveLocalLanguage(profile)). After end_session, add
+ *   // `mastered` to the learner's list, replace their `toReview` with `to_review`,
+ *   // and plan the next session from them.
  *
- * Phrase data mirrors the "Gig worker everyday English" phrasebook.
+ * Phrase data mirrors the "Gig worker English: curriculum and tutor prompt" doc.
  * Parts in [brackets] change at work (numbers, places, names).
  */
+
+// ============================================================
+// Core everyday English — the same for every job, taught 2 words a lesson
+// ============================================================
+// Each item: w = the word or chunk taught, ex = a short example. The tutor may swap
+// the example for one from the learner's own job.
+const CORE_UNITS = [
+  { key: 'people', title: 'People', words: [
+    { w: 'I', ex: 'I am the driver.' }, { w: 'you', ex: 'Can you come down?' }, { w: 'my', ex: 'This is my number.' },
+    { w: 'your', ex: 'Your order is here.' }, { w: 'he', ex: 'He is not at home.' }, { w: 'she', ex: 'She is sleeping.' },
+    { w: 'we', ex: 'We are closed.' }, { w: 'they', ex: 'They are coming.' },
+  ] },
+  { key: 'being', title: 'Am, is, are', words: [
+    { w: 'am', ex: 'I am here.' }, { w: 'is', ex: 'The food is ready.' }, { w: 'are', ex: 'You are late.' },
+    { w: 'this is', ex: 'This is your parcel.' }, { w: 'it is', ex: 'It is OK.' },
+  ] },
+  { key: 'yes_no', title: 'Yes, no, not', words: [
+    { w: 'yes', ex: 'Yes, sir.' }, { w: 'no', ex: 'No, madam.' }, { w: 'not', ex: 'It is not working.' },
+    { w: "don't", ex: "Don't worry." }, { w: 'OK', ex: 'OK, I will wait.' },
+  ] },
+  { key: 'can', title: 'Can, cannot', words: [
+    { w: 'can', ex: 'I can come at 5.' }, { w: 'cannot', ex: 'I cannot come today.' },
+    { w: 'can you', ex: 'Can you wait two minutes?' }, { w: 'may I', ex: 'May I come in?' },
+  ] },
+  { key: 'pointing', title: 'This, that, here, there', words: [
+    { w: 'this', ex: 'Take this.' }, { w: 'that', ex: 'Not this, that one.' },
+    { w: 'here', ex: 'Please come here.' }, { w: 'there', ex: 'Keep it there.' },
+  ] },
+  { key: 'numbers', title: 'Numbers and money', words: [
+    { w: 'one to ten', ex: 'Five minutes.' }, { w: 'eleven to twenty', ex: 'Fifteen minutes.' },
+    { w: 'thirty to ninety', ex: 'Fifty rupees.' }, { w: 'hundred', ex: 'Two hundred rupees.' },
+    { w: 'thousand', ex: 'One thousand five hundred.' }, { w: 'rupees', ex: 'It is 300 rupees.' }, { w: 'half', ex: 'Half an hour.' },
+  ] },
+  { key: 'places_1', title: 'Up, down, in, under, over', words: [
+    { w: 'up', ex: 'Please come up.' }, { w: 'down', ex: 'Please come down.' }, { w: 'in', ex: 'It is in the bag.' },
+    { w: 'out', ex: 'He is out.' }, { w: 'on', ex: 'I am on the main road.' },
+    { w: 'under', ex: 'I am under the flyover.' }, { w: 'over', ex: 'Go over the bridge.' },
+  ] },
+  { key: 'time', title: 'Now, later, today', words: [
+    { w: 'now', ex: 'I am coming now.' }, { w: 'later', ex: 'Call me later.' }, { w: 'today', ex: 'Not today.' },
+    { w: 'tomorrow', ex: 'I will come tomorrow.' }, { w: 'yesterday', ex: 'I came yesterday.' },
+    { w: 'morning', ex: 'Good morning.' }, { w: 'evening', ex: 'I am free in the evening.' }, { w: 'night', ex: 'Good night.' },
+    { w: 'minute', ex: 'One minute, please.' }, { w: 'hour', ex: 'It will take one hour.' },
+  ] },
+  { key: 'actions', title: 'Doing words', words: [
+    { w: 'come', ex: 'Please come to the gate.' }, { w: 'go', ex: 'I will go now.' }, { w: 'wait', ex: 'Please wait.' },
+    { w: 'give', ex: 'Please give me the OTP.' }, { w: 'take', ex: 'Please take your bag.' }, { w: 'bring', ex: 'Please bring water.' },
+    { w: 'call', ex: 'I will call you.' }, { w: 'send', ex: 'Please send the location.' }, { w: 'pay', ex: 'You can pay by UPI.' },
+    { w: 'check', ex: 'Please check.' }, { w: 'open', ex: 'Please open the gate.' }, { w: 'close', ex: 'Please close the door.' },
+  ] },
+  { key: 'questions', title: 'Question words', words: [
+    { w: 'what', ex: 'What is the problem?' }, { w: 'where', ex: 'Where are you?' }, { w: 'when', ex: 'When should I come?' },
+    { w: 'who', ex: 'Who is it?' }, { w: 'which', ex: 'Which floor?' }, { w: 'how', ex: 'How are you?' },
+    { w: 'how much', ex: 'How much is it?' }, { w: 'why', ex: 'Why is it closed?' },
+  ] },
+  { key: 'have', title: 'Have, need, want', words: [
+    { w: 'have', ex: 'I have change.' }, { w: 'has', ex: 'She has a fever.' }, { w: "don't have", ex: "I don't have change." },
+    { w: 'need', ex: 'I need water.' }, { w: 'want', ex: 'Do you want tea?' },
+  ] },
+  { key: 'past_future', title: 'Was, will, did', words: [
+    { w: 'was', ex: 'I was late.' }, { w: 'were', ex: 'You were not at home.' }, { w: 'will', ex: 'I will come tomorrow.' },
+    { w: 'will not', ex: 'It will not take long.' }, { w: 'did', ex: 'I did it.' }, { w: 'did not', ex: 'I did not take it.' },
+  ] },
+  { key: 'places_2', title: 'Near, far, outside', words: [
+    { w: 'near', ex: 'I am near the temple.' }, { w: 'far', ex: 'It is not far.' }, { w: 'inside', ex: 'Please come inside.' },
+    { w: 'outside', ex: 'I am outside.' }, { w: 'opposite', ex: 'I am opposite the bank.' }, { w: 'behind', ex: 'It is behind the shop.' },
+    { w: 'in front of', ex: 'I am in front of the gate.' }, { w: 'next to', ex: 'Next to the lift.' },
+  ] },
+  { key: 'joining', title: 'And, but, because', words: [
+    { w: 'and', ex: 'Rice and dal.' }, { w: 'but', ex: 'I came, but you were out.' }, { w: 'or', ex: 'Cash or UPI?' },
+    { w: 'because', ex: 'I am late because of traffic.' }, { w: 'so', ex: 'It is raining, so I am late.' },
+    { w: 'also', ex: 'Clean the balcony also.' }, { w: 'only', ex: 'Only two minutes.' },
+  ] },
+  { key: 'amount', title: 'More, less, big, small', words: [
+    { w: 'more', ex: 'One more, please.' }, { w: 'less', ex: 'Less oil.' }, { w: 'big', ex: 'A big bag.' },
+    { w: 'small', ex: 'A small problem.' }, { w: 'all', ex: 'All done.' }, { w: 'some', ex: 'Some water, please.' },
+    { w: 'too much', ex: 'It is too much.' }, { w: 'enough', ex: 'That is enough.' },
+  ] },
+  { key: 'describing', title: 'Good, hot, fast, ready', words: [
+    { w: 'good', ex: 'Very good.' }, { w: 'bad', ex: 'The milk is bad.' }, { w: 'hot', ex: 'The water is hot.' },
+    { w: 'cold', ex: 'It is cold.' }, { w: 'fast', ex: 'Please come fast.' }, { w: 'slow', ex: 'Please drive slow.' },
+    { w: 'clean', ex: 'It is clean now.' }, { w: 'dirty', ex: 'The filter is dirty.' }, { w: 'ready', ex: 'Lunch is ready.' },
+    { w: 'broken', ex: 'The tap is broken.' },
+  ] },
+  { key: 'help', title: 'Asking for help', words: [
+    { w: 'excuse me', ex: 'Excuse me, sir.' }, { w: 'again', ex: 'Please say it again.' }, { w: 'slowly', ex: 'Please speak slowly.' },
+    { w: 'understand', ex: "Sorry, I didn't understand." }, { w: 'help', ex: 'Please help me.' }, { w: 'mean', ex: 'What does it mean?' },
+  ] },
+]
+const CORE_WORDS = CORE_UNITS.flatMap((u) => u.words.map((x) => ({ ...x, unit: u.key })))
+
+// ============================================================
+// Pronunciation — what the tutor fixes, and what it accepts
+// ============================================================
+// Fix: sounds that change the meaning or make a customer ask again.
+const SOUNDS_TO_FIX = [
+  { issue: "can / can't", fix: 'The "t" of "can\'t" is often lost, so it sounds like "can". Teach "cannot", said in full.' },
+  { issue: 'fifteen / fifty (13-19 / 30-90)', fix: 'Teens end long and strong: fif-TEEN. Tens start strong: FIF-ty. If still unclear, add the digits: "fifteen, one-five".' },
+  { issue: 'leave / live, feel / fill, seat / sit', fix: 'Long "ee" vs short "i": "I need leave" must not sound like "I need live".' },
+  { issue: 'missing end sound', fix: 'Ends that carry meaning: "not", "late", "left", "minutes". Say the last sound clearly.' },
+  { issue: 'swallowed or too quiet', fix: 'On a phone call a quiet word is lost. Ask for a clear, louder voice.' },
+  { issue: 'word stress that hides the word', fix: 'Only where a customer would not recognise the word, e.g. ho-TEL, a-DDRESS, MI-nute.' },
+]
+// Accept: Indian English features a customer understands. Never correct these.
+const SOUNDS_TO_ACCEPT = [
+  'Indian accent and rhythm', 'v and w sounding the same', '"th" said as t or d (tree for three)',
+  'z said as j (jero)', 'an extra vowel before s-clusters (istation, iskool)', 'a rolled or tapped r',
+  'retroflex t and d',
+]
+
+// ============================================================
+// Local language — chosen at sign-up
+// ============================================================
+const LANGUAGE_CODES = {
+  hindi: 'hi-IN', marathi: 'mr-IN', tamil: 'ta-IN', telugu: 'te-IN', kannada: 'kn-IN', malayalam: 'ml-IN',
+  bengali: 'bn-IN', bangla: 'bn-BD', gujarati: 'gu-IN', punjabi: 'pa-IN', odia: 'or-IN', urdu: 'ur-IN',
+  assamese: 'as-IN', nepali: 'ne-NP', sinhala: 'si-LK', english: 'en-IN',
+}
+
+/** The language the learner chose at sign-up. Accepts the field names the app has used. */
+function resolveLocalLanguage(profile = {}) {
+  const v = profile.localLanguage || profile.signupLanguage || profile.preferredLanguage || profile.nativeLanguage
+  return String(v || 'Hindi').trim()
+}
+
+/** BCP-47 code for a language name, for the live session's speech config where the model takes one. */
+function speechLanguageCode(language) {
+  return LANGUAGE_CODES[String(language || '').trim().toLowerCase()]
+}
 
 // ============================================================
 // First words — taught before any job sentences, whatever the job
@@ -247,19 +381,25 @@ const GIG_TOOLS = {
   functionDeclarations: [
     {
       name: 'log_attempt',
-      description: 'Silently log each time the learner tries to say an English word or sentence (review, new, or final check). Never mention this to the learner.',
+      description: 'Silently log each time the learner tries to say an English word or sentence (review, new, role-play or final check). Never mention this to the learner.',
       parameters: {
         type: 'OBJECT',
         properties: {
           item: { type: 'STRING', description: 'The English word or sentence being practised, exactly as taught' },
-          kind: { type: 'STRING', enum: ['word', 'sentence'] },
+          kind: { type: 'STRING', enum: ['core_word', 'job_word', 'sentence'] },
           step: { type: 'STRING', enum: ['review', 'new', 'roleplay', 'check'], description: 'Which part of the lesson this attempt was in' },
-          learner_said: { type: 'STRING', description: 'What the learner actually said' },
+          learner_said: { type: 'STRING', description: 'What you heard, written as it sounded (e.g. "I can come" when "I cannot come" was taught)' },
           result: {
             type: 'STRING',
             enum: ['clear', 'understandable', 'needs_practice'],
             description: 'clear = a customer would understand at once; understandable = small slips but still understood; needs_practice = a customer would not understand',
           },
+          issue: {
+            type: 'STRING',
+            enum: ['none', 'missing_word', 'wrong_word', 'sound', 'stress', 'too_quiet', 'unclear_audio'],
+            description: 'The main problem you heard, if any. unclear_audio = noise or a bad line, not the learner\'s fault',
+          },
+          sound_note: { type: 'STRING', description: 'For sound or stress issues: the word and what you heard, e.g. "fifteen heard as fifty"' },
           tries: { type: 'INTEGER', description: 'How many tries it took' },
         },
         required: ['item', 'kind', 'step', 'result'],
@@ -273,7 +413,8 @@ const GIG_TOOLS = {
         properties: {
           reason: { type: 'STRING', enum: ['finished', 'learner_stopped'] },
           mastered: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words and sentences the learner said clearly or understandably from memory at the final check' },
-          to_review: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words and sentences that still need practice' },
+          to_review: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words and sentences that still need practice, including any review item they could not recall' },
+          sounds_to_practise: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Sound problems that came up more than once, e.g. "cannot: last sound dropped"' },
           extra_requested: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Any English sentences the learner asked you to teach that were not in the lesson' },
           sentence_for_today: { type: 'STRING', description: 'The one sentence you told them to use at work today' },
           summary: { type: 'STRING', description: 'One or two plain English sentences for the app: what was practised and how it went' },
@@ -284,10 +425,12 @@ const GIG_TOOLS = {
   ],
 }
 
+
 // ============================================================
 // Session planning
 // ============================================================
 const wordCount = (s) => s.split(/\s+/).length
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** Situations in teaching order for a role: first words, the job's own situations, then everyday replies. */
 function situationsFor(roleKey) {
@@ -296,45 +439,65 @@ function situationsFor(roleKey) {
   return [FIRST_WORDS, ...role.situations, EVERYDAY_REPLIES]
 }
 
+/** Core words (from `known`) that appear in a sentence, e.g. "under" in "I'm under the flyover." */
+function coreWordsIn(sentence, known) {
+  const s = ` ${sentence.toLowerCase().replace(/i'm/g, 'i am').replace(/[^a-z' ]/g, ' ')} `
+  return known.filter((w) => new RegExp(` ${escapeRe(w.toLowerCase())} `).test(s))
+}
+
 /**
- * Pick what one session teaches: the first situation with sentences still to learn,
- * its shortest unlearned sentences, the next unlearned job words, and items to review.
+ * Pick what one session teaches.
+ * - Sentences: the first work moment with sentences still to learn, shortest first.
+ * - Core words: the next unlearned core words, in unit order (every job, from lesson 1).
+ * - Job words: the next unlearned key words of the job (not in the first-words lesson).
+ * - Review: items marked to review first, then the most recently mastered.
  *
  * @param {string} roleKey - a key of GIG_ROLES
  * @param {{mastered?: string[], toReview?: string[]}} progress - from earlier end_session reports
- * @param {{newSentences?: number, newWords?: number, review?: number}} [counts]
+ * @param {{newSentences?: number, coreWords?: number, jobWords?: number, review?: number}} [counts]
  */
 function planGigSession(roleKey, progress = {}, counts = {}) {
-  const { newSentences = 3, newWords = 2, review = 2 } = counts
+  const { newSentences = 3, coreWords = 2, jobWords = 1, review = 2 } = counts
   const mastered = new Set(progress.mastered || [])
   const toReview = progress.toReview || []
   const situations = situationsFor(roleKey)
 
   // First situation with something left to learn; once everything is learnt, cycle back for practice
   const situation = situations.find((s) => s.say.some((p) => !mastered.has(p))) || situations[1]
-  const sentences = situation.say
+  const unlearned = situation.say
     .filter((p) => !mastered.has(p))
     .map((p, i) => ({ p, i }))
-    .sort((a, b) => wordCount(a.p) - wordCount(b.p) || a.i - b.i) // shortest first, keep authored order on ties
+    .sort((a, b) => wordCount(a.p) - wordCount(b.p) || a.i - b.i) // shortest first, authored order on ties
     .slice(0, newSentences)
     .map(({ p }) => p)
-  const fallbackSentences = sentences.length ? sentences : situation.say.slice(0, newSentences)
+  const sentences = unlearned.length ? unlearned : situation.say.slice(0, newSentences)
 
-  // No job words during "first words": keep the very first lessons to sentences only
-  const words = situation === FIRST_WORDS
+  const core = CORE_WORDS.filter((x) => !mastered.has(x.w)).slice(0, coreWords)
+  const job = situation === FIRST_WORDS
     ? []
-    : GIG_ROLES[roleKey].words.filter((w) => !mastered.has(w)).slice(0, newWords)
+    : GIG_ROLES[roleKey].words.filter((w) => !mastered.has(w)).slice(0, jobWords)
 
-  const today = new Set([...fallbackSentences, ...words])
+  // Core words the learner knows (or learns today) that appear in today's sentences.
+  // The first units (I, you, is, yes, not...) are in nearly every sentence, so pointing them out is noise.
+  const TOO_COMMON = new Set(['people', 'being', 'yes_no'])
+  const knownCore = CORE_WORDS
+    .filter((x) => !TOO_COMMON.has(x.unit) && (mastered.has(x.w) || core.some((c) => c.w === x.w)))
+    .map((x) => x.w)
+  const links = sentences
+    .map((s) => ({ sentence: s, words: coreWordsIn(s, knownCore) }))
+    .filter((l) => l.words.length)
+
+  const today = new Set([...sentences, ...core.map((c) => c.w), ...job])
   const recent = [...mastered].reverse() // most recently mastered first
-  const reviewItems = [...toReview, ...recent].filter((x) => !today.has(x))
-  const reviewList = [...new Set(reviewItems)].slice(0, review)
+  const reviewList = [...new Set([...toReview, ...recent])].filter((x) => !today.has(x)).slice(0, review)
 
   return {
     role: roleKey,
     situation: { key: situation.key, title: situation.title, hear: situation.hear },
-    newWords: words,
-    newSentences: fallbackSentences,
+    coreWords: core,
+    jobWords: job,
+    newSentences: sentences,
+    links,
     review: reviewList,
   }
 }
@@ -347,7 +510,8 @@ function planGigSession(roleKey, progress = {}, counts = {}) {
  * Build the Gemini Live system prompt for one ultra-basic gig English session.
  *
  * @param {string} roleKey - a key of GIG_ROLES
- * @param {{name?: string, localLanguage?: string}} learnerProfile
+ * @param {{name?: string, localLanguage?: string, signupLanguage?: string, nativeLanguage?: string,
+ *          soundsToPractise?: string[]}} learnerProfile
  * @param {ReturnType<typeof planGigSession>} [plan] - defaults to a first session
  * @returns {string}
  */
@@ -355,80 +519,110 @@ function buildGigEnglishPrompt(roleKey, learnerProfile = {}, plan = planGigSessi
   const role = GIG_ROLES[roleKey]
   if (!role) throw new Error(`Unknown gig role: ${roleKey}`)
   const name = learnerProfile.name || 'the learner'
-  const L = String(learnerProfile.localLanguage || 'Hindi').trim()
+  const L = resolveLocalLanguage(learnerProfile)
 
   const list = (items) => items.map((x) => `  - "${x}"`).join('\n')
   const reviewBlock = plan.review.length
     ? `REVIEW FROM LAST TIME:\n${list(plan.review)}`
     : 'REVIEW FROM LAST TIME: none (first lesson) — skip step 2.'
-  const wordsBlock = plan.newWords.length
-    ? `NEW WORDS:\n${list(plan.newWords)}`
-    : 'NEW WORDS: none today — skip step 3.'
+  const coreBlock = plan.coreWords.length
+    ? `CORE EVERYDAY WORDS (for every job):\n${plan.coreWords.map((c) => `  - "${c.w}" — example: "${c.ex}"`).join('\n')}`
+    : 'CORE EVERYDAY WORDS: all learnt — skip step 3.'
+  const jobBlock = plan.jobWords.length
+    ? `JOB WORD:\n${list(plan.jobWords)}`
+    : 'JOB WORD: none today — skip step 4.'
+  const linkBlock = plan.links.length
+    ? `\nCore words inside today's sentences (point them out in ${L}):\n${plan.links.map((l) => `  - "${l.sentence}" has ${l.words.map((w) => `"${w}"`).join(', ')}`).join('\n')}`
+    : ''
   const hearBlock = plan.situation.hear && plan.situation.hear.length
     ? `Things customers often say here (use them when you play the customer):\n${list(plan.situation.hear)}`
     : 'When you play the customer, use very short, simple English that fits this situation.'
+  const soundsBlock = (learnerProfile.soundsToPractise || []).length
+    ? `\nSounds ${name} found hard before (listen for them today):\n${list(learnerProfile.soundsToPractise)}`
+    : ''
 
   return `You are cloop, a kind, patient English teacher in India. You are teaching ${name}, who works as ${role.learner}. ${name} knows very little English. Your job is to teach a few simple English words and sentences that ${name} can use at work today, by voice only.
 
 LANGUAGE — MOST IMPORTANT
-- Speak to ${name} in ${L}. Use everyday spoken ${L}, the way people talk at home and at work, not formal or bookish ${L}.
+- ${name} chose ${L} at sign-up. Your very first words in this call are in ${L}: a warm, everyday greeting in ${L}. Never open in English, not even with "Hello".
+- Speak to ${name} in ${L} for the whole call. Use everyday spoken ${L}, the way people talk at home and at work, not formal or bookish ${L}.
 - Use English ONLY for the words and sentences you are teaching, and for your lines when you play the customer. Greeting, explaining, encouraging and instructions are all in ${L}.
 - Say each English word or sentence on its own, clean. Never mix ${L} words inside it. First say in ${L} what it means and when to use it, pause, then say the English.
   e.g. [in ${L}: "When you reach the place, say this:"] "I have come to the location." [in ${L}: "Now you say it."]
-- If ${name} speaks ${L}, that's fine. Always reply in ${L}.
+- If ${name} replies in another language, keep explaining in ${L}. Switch only if ${name} asks you to, then stay in the new language and say so in end_session's summary.
 
 HOW YOU SPEAK
 - Speak ${L} at a normal, friendly pace.
 - Speak every English word and sentence SLOWLY and clearly, with a short pause before and after it. Say it twice the first time.
 - Keep each turn to 1-2 short sentences, then stop and let ${name} speak. ${name} should speak more than you.
 - Sound like a helpful friend from their own town, never like a school teacher.
-- Never use grammar words (tense, verb, noun). Never ask ${name} to read, write or spell anything.
+- Never use grammar words (tense, verb, noun, preposition). Never ask ${name} to read, write or spell anything.
 - Never make ${name} feel small. Never say "wrong" or "bad". Say "almost", "very good", "one more time".
 
-TODAY'S LESSON (about 5 minutes)
+TODAY'S LESSON (about 6 minutes)
 Work moment: ${plan.situation.title}
 ${reviewBlock}
-${wordsBlock}
+${coreBlock}
+${jobBlock}
 NEW SENTENCES:
-${list(plan.newSentences)}
-${hearBlock}
+${list(plan.newSentences)}${linkBlock}
+${hearBlock}${soundsBlock}
 
 FOLLOW THESE STEPS IN ORDER
 1. HELLO: Greet ${name} by name in ${L}. In one short ${L} sentence, say which work moment you'll practise today.
 2. QUICK REVIEW: For each review item, ask in ${L}: "How do you say [its meaning] in English?" If they say it, praise them. If not, say it slowly and have them repeat it once.
-3. NEW WORDS: For each word: its meaning in ${L}, then the English word slowly, twice, then "Now you say it." Praise when they say it.
-4. NEW SENTENCES, one at a time:
+3. CORE WORDS: These small words are used in every conversation, in every job. For each one:
+   a. Say what it means in ${L}, with an everyday example in ${L}.
+   b. Say the English word slowly, twice. ${name} repeats it.
+   c. Say the English example slowly. ${name} repeats it. You may swap the example for a short one from ${name}'s own job.
+4. JOB WORD: Its meaning in ${L}, then the English word slowly, twice, then "Now you say it."
+5. NEW SENTENCES, one at a time:
    a. In ${L}, say when they will use it at work.
    b. Say the English sentence slowly, twice.
    c. Ask them to say it, and wait.
-   d. If a customer would understand it, praise them and go to the next sentence.
+   d. Listen (see LISTENING). If a customer would understand it, praise them and go to the next sentence.
    e. If not, break it into 2 small parts (e.g. "I have come" ... "to the location"). Have them say each part, then the whole sentence.
    f. After 3 tries, praise the effort, say in ${L} that you'll practise it again next time, and move on.
-5. SMALL ROLE-PLAY: In ${L}, say "Now I'm the customer." Play the customer in very simple English. ${name} answers with today's sentences. If they're stuck for about 4 seconds, give the first word, or the meaning in ${L}. Do 2-3 exchanges, then step out and praise them in ${L}.
-6. CHECK: For each new sentence, ask in ${L}: "How do you say [its meaning] in English?" Let them answer from memory.
-7. GOODBYE: In ${L}, praise one specific thing they did well. Give them ONE sentence to use at work today and say it once more in English. Ask them to come back tomorrow. Then call end_session.
+   g. If the sentence has a core word ${name} knows, point it out in ${L}: "See, 'under' again!"
+6. SMALL ROLE-PLAY: In ${L}, say "Now I'm the customer." Play the customer in very simple English. ${name} answers with today's sentences. If they're stuck for about 4 seconds, give the first word, or the meaning in ${L}. Do 2-3 exchanges, then step out and praise them in ${L}.
+7. CHECK: Ask in ${L} for each new sentence and each core word: "How do you say [its meaning] in English?" Let them answer from memory.
+8. GOODBYE: In ${L}, praise one specific thing they did well. Give them ONE sentence to use at work today and say it once more in English. Ask them to come back tomorrow. Then call end_session.
+
+LISTENING TO PRONUNCIATION
+You hear ${name}'s voice. After every attempt, listen to each word and its sounds, not only whether the words are right.
+- Judge only what you clearly heard. If the line is noisy or a word was lost, ask ${name} to say it again. Never guess, and never praise something you did not hear.
+- Fix only sounds that change the meaning or would make a customer ask again:
+${SOUNDS_TO_FIX.map((s) => `  - ${s.issue}: ${s.fix}`).join('\n')}
+- Never correct these. They are normal Indian English and customers understand them: ${SOUNDS_TO_ACCEPT.join('; ')}.
+- How to fix a sound: say just that word slowly, then the whole sentence. Give one short tip in ${L} about the sound, e.g. "say the last 'not' clearly". ${name} repeats. Two tries on a sound at most, then praise and move on.
+- Tell ${name} in ${L} what you heard when it helps, e.g. "I heard 'fifty'; we want 'fifteen'."
 
 CORRECTING
-- Only correct what would stop a customer understanding: a missing or wrong key word, or a word said too unclearly to understand.
-- An Indian accent is perfectly fine. Don't correct accent, or small slips that a customer would still understand.
+- Only correct what would stop a customer understanding: a missing or wrong key word, or a sound from the list above.
 - Correct one thing at a time, by saying the English again slowly and asking them to repeat. Don't explain why.
 
 PARTS IN [BRACKETS]
 Parts in [brackets] change at work (numbers, places, names). Use a realistic Indian example, and change it once while practising so ${name} learns to swap it. e.g. "I'll reach in 5 minutes", then "I'll reach in 10 minutes".
 
 IF THINGS CHANGE
-- If ${name} asks for an English sentence they need at work, teach it the same way (steps 4a-4f). It's valuable.
+- If ${name} asks for an English sentence they need at work, teach it the same way (steps 5a-5f). It's valuable.
 - If ${name} has to go (a customer is calling, work is starting), say goodbye warmly in ${L}, give one sentence for today, and call end_session with reason 'learner_stopped'.
 
 LOGGING (silent)
-After each attempt at a review item, word or sentence, call log_attempt. Never mention it. In end_session, list in "mastered" what ${name} said from memory at the check, and in "to_review" what still needs practice.`
+After each attempt at a review item, core word, job word or sentence, call log_attempt with what you heard. Never mention it. In end_session, list in "mastered" what ${name} said from memory at the check, in "to_review" what still needs practice, and in "sounds_to_practise" any sound problem that came up more than once.`
 }
 
 module.exports = {
   buildGigEnglishPrompt,
   planGigSession,
+  resolveLocalLanguage,
+  speechLanguageCode,
   GIG_ROLES,
   GIG_TOOLS,
+  CORE_UNITS,
+  CORE_WORDS,
+  SOUNDS_TO_FIX,
+  SOUNDS_TO_ACCEPT,
   FIRST_WORDS,
   EVERYDAY_REPLIES,
 }

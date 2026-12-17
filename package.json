@@ -10,7 +10,8 @@
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "check:curriculum": "node scripts/check-gig-curriculum.js"
   },
   "dependencies": {
     "@prisma/client": "^5.10.0",

@@ -17,9 +17,9 @@
  *   const plan = planGigSession('driver', { mastered, toReview })
  *   const prompt = buildGigEnglishPrompt('driver', { name: 'Raju', localLanguage: 'Hindi' }, plan)
  *   // Live session tools: GIG_TOOLS. Speech language (where the model takes one):
- *   // speechLanguageCode(resolveLocalLanguage(profile)). After end_session, add
- *   // `mastered` to the learner's list, replace their `toReview` with `to_review`,
- *   // and plan the next session from them.
+ *   // speechLanguageCode(resolveLocalLanguage(profile)). After end_session:
+ *   // progress = applySessionResult(progress, endSessionArgs), then save it and
+ *   // plan the next session from it.
  *
  * Phrase data mirrors the "Gig worker English: curriculum and tutor prompt" doc.
  * Parts in [brackets] change at work (numbers, places, names).
@@ -412,7 +412,7 @@ const GIG_TOOLS = {
         type: 'OBJECT',
         properties: {
           reason: { type: 'STRING', enum: ['finished', 'learner_stopped'] },
-          mastered: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words and sentences the learner said clearly or understandably from memory at the final check' },
+          mastered: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words and sentences the learner said clearly or understandably from memory: at the final check, and review items recalled in the review step' },
           to_review: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Words and sentences that still need practice, including any review item they could not recall' },
           sounds_to_practise: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Sound problems that came up more than once, e.g. "cannot: last sound dropped"' },
           extra_requested: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Any English sentences the learner asked you to teach that were not in the lesson' },
@@ -500,6 +500,24 @@ function planGigSession(roleKey, progress = {}, counts = {}) {
     links,
     review: reviewList,
   }
+}
+
+/**
+ * Merge one end_session result into the learner's saved progress.
+ * - mastered: add what was mastered today (kept even if it later needs review).
+ * - toReview: today's to_review first, then earlier items not yet recalled.
+ * - soundsToPractise: today's first, then earlier ones, at most 5.
+ *
+ * @param {{mastered?: string[], toReview?: string[], soundsToPractise?: string[]}} progress
+ * @param {{mastered?: string[], to_review?: string[], sounds_to_practise?: string[]}} result - end_session args
+ */
+function applySessionResult(progress = {}, result = {}) {
+  const done = new Set(result.mastered || [])
+  const again = result.to_review || []
+  const mastered = [...new Set([...(progress.mastered || []), ...done])]
+  const toReview = [...new Set([...again, ...(progress.toReview || []).filter((x) => !done.has(x))])]
+  const soundsToPractise = [...new Set([...(result.sounds_to_practise || []), ...(progress.soundsToPractise || [])])].slice(0, 5)
+  return { mastered, toReview, soundsToPractise }
 }
 
 // ============================================================
@@ -609,12 +627,13 @@ IF THINGS CHANGE
 - If ${name} has to go (a customer is calling, work is starting), say goodbye warmly in ${L}, give one sentence for today, and call end_session with reason 'learner_stopped'.
 
 LOGGING (silent)
-After each attempt at a review item, core word, job word or sentence, call log_attempt with what you heard. Never mention it. In end_session, list in "mastered" what ${name} said from memory at the check, in "to_review" what still needs practice, and in "sounds_to_practise" any sound problem that came up more than once.`
+After each attempt at a review item, core word, job word or sentence, call log_attempt with what you heard. Never mention it. In end_session, list in "mastered" what ${name} said from memory at the check and the review items they recalled, in "to_review" what still needs practice, and in "sounds_to_practise" any sound problem that came up more than once.`
 }
 
 module.exports = {
   buildGigEnglishPrompt,
   planGigSession,
+  applySessionResult,
   resolveLocalLanguage,
   speechLanguageCode,
   GIG_ROLES,

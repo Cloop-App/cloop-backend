@@ -3,6 +3,7 @@
     "This file is the whole gig worker English curriculum. The app reads it; the tutor prompt is built from it before every lesson.",
     "Edit text between the quotes only. Keep every comma, bracket and quote mark. Each sentence or word sits in its own quotes.",
     "Parts in [square brackets] are things that change at work (numbers, places, names). The tutor swaps them for real examples.",
+    "\"hear\" lists things customers say in that moment. The tutor says them in the role-play and the learner answers with the \"say\" sentences. Keep them short (6 words or fewer where possible).",
     "Changing the words of a sentence makes it a new sentence: learners who learned the old wording will be taught it again.",
     "Do not change any \"key\" value. To add a job, copy a whole job block and give it a new key.",
     "After editing, run: npm run check:curriculum  (it lists any mistake with its exact place in this file)."
@@ -18,7 +19,14 @@
       "One minute, please.",
       "Please say it again."
     ],
-    "hear": []
+    "hear": [
+      "Please wait here.",
+      "You are late!",
+      "Here is your money.",
+      "Where are you?",
+      "Are you ready?",
+      "Take the second left after the signal."
+    ]
   },
   "everydayReplies": {
     "key": "everyday_replies",
@@ -37,7 +45,14 @@
       "Have a nice day.",
       "Please give me a good rating."
     ],
-    "hear": []
+    "hear": [
+      "Can you come now?",
+      "Please come fast.",
+      "Can I pay later?",
+      "Can you hear me?",
+      "Thank you, bye.",
+      "Why are you late?"
+    ]
   },
   "coreUnits": [
     {
